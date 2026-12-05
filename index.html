@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BMP→縦7ドット変換(PC-1245/51/6x)</title>
+<title>BMP→ポケコンの液晶のデータ変換(縦7ドット・GPRINT)</title>
 <style>
   :root {
     --bg: #f6f6f3; --fg: #222; --sub: #666; --line: #ccc;
@@ -29,6 +29,7 @@
   .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
   .opts label { display: flex; align-items: center; gap: 6px; }
   .opts input[type=number] { width: 72px; }
+  .opts .wide { grid-column: 1 / -1; }
   .info { color: var(--sub); margin-top: 6px; }
   #preview-wrap { overflow: auto; background: var(--lcd); padding: 8px; border-radius: 4px; }
   canvas { image-rendering: pixelated; display: block; }
@@ -42,8 +43,8 @@
 </style>
 </head>
 <body>
-<h1>BMP→縦7ドット変換(PC-1245/51/6x)</h1>
-<p class="lead">画像を縦7ドットずつの段に分け、1列を1バイト(&amp;00〜&amp;7F)にします。ファイルはこのパソコンの中で読むだけで、どこにも送りません。</p>
+<h1>BMP→ポケコンの液晶のデータ変換(縦7ドット・GPRINT)</h1>
+<p class="lead">画像を縦7ドットまたは縦8ドットずつの段に分け、1列を1バイトにします。ファイルはこのパソコンの中で読むだけで、どこにも送りません。</p>
 
 <div class="panel">
   <div id="drop">ここに画像ファイル(BMP・PNG・GIF・JPEG)をドロップ、またはクリックして選ぶ</div>
@@ -53,12 +54,18 @@
 
 <div class="panel">
   <div class="opts">
+    <label class="wide">液晶
+      <select id="mode">
+        <option value="lcd7">縦7ドット、文字の間に隙間(PC-1245/51/6x)</option>
+        <option value="gp8">縦8ドット、隙間なし(GPRINT。PC-1350/1360・PC-E500・PC-G850など)</option>
+      </select>
+    </label>
     <label>しきい値 <input type="range" id="th" min="1" max="255" value="128"> <span id="thv">128</span></label>
     <label><input type="checkbox" id="inv"> 白黒を反転する(白い所を点にする)</label>
     <label>ビットの順
       <select id="bits">
-        <option value="top0">bit0が上、bit6が下</option>
-        <option value="top6">bit6が上、bit0が下</option>
+        <option value="top0">上の点がbit0</option>
+        <option value="top6">上の点が最上位のビット</option>
       </select>
     </label>
     <label><input type="checkbox" id="gap"> 文字の間の隙間に当たる列を捨てる(6列ごとに1列)</label>
@@ -69,10 +76,12 @@
         <option value="data">BASICのDATA文</option>
         <option value="db">アセンブラのDB文</option>
         <option value="hex">16進表記を続けた文字列</option>
+        <option value="gprint">GPRINT文(GCURSOR付き)</option>
       </select>
     </label>
     <label>1行のバイト数 <input type="number" id="per" min="1" max="64" value="16"></label>
-    <label>DATA文の行番号 <input type="number" id="ln" min="1" max="65279" value="1000"> 増分 <input type="number" id="lstep" min="0" max="1000" value="10"></label>
+    <label>GCURSORの左上 x <input type="number" id="gx" min="-999" max="999" value="0"> y <input type="number" id="gy" min="-999" max="999" value="0"></label>
+    <label>DATA文・GPRINT文の行番号 <input type="number" id="ln" min="1" max="65279" value="1000"> 増分 <input type="number" id="lstep" min="0" max="1000" value="10"></label>
     <label>DB文の命令 <input type="text" id="dbop" value="DB" size="6"> 16進表記
       <select id="dbhex">
         <option value="amp">&amp;7F</option>
@@ -83,13 +92,14 @@
     </label>
     <label><input type="checkbox" id="sep"> 段ごとに区切りの行を入れる</label>
   </div>
-  <p class="note">段は上から順に、各段は左の列から順に並べます。高さが7の倍数でないときは、下を空白で埋めます。
+  <p class="note">段は上から順に、各段は左の列から順に並べます。高さが段の高さの倍数でないときは、下を空白で埋めます。
   透明な画素は点にしません。Xのずらしを正にすると左に空白の列を足し、負にすると画像の左端を削ります。
-  隙間の列を捨てるときは、ずらした後の位置で6列ごとの6列目を捨てます。</p>
+  隙間の列を捨てるときは、ずらした後の位置で6列ごとの6列目を捨てます。
+  GPRINT文は、段ごとに1行のバイト数ずつ区切り、各行の頭で GCURSOR(x,y) を指定します。y は段のいちばん下の点の座標です。</p>
 </div>
 
 <div class="panel">
-  <div>液晶での見え方(5列ごとに隙間の列、段の境目に横線)</div>
+  <div id="pvtitle">液晶での見え方</div>
   <div id="preview-wrap"><canvas id="pv" width="1" height="1"></canvas></div>
   <p class="note" id="pvnote"></p>
   <label class="note">拡大 <input type="range" id="zoom" min="1" max="12" value="4"></label>
@@ -107,10 +117,11 @@
 <script>
 "use strict";
 
-// 画素の配列(幅×高さ、1なら点)を縦7ドットの段に分けて、段ごとのバイト列にする。
+// 画素の配列(幅×高さ、1なら点)を縦rowsドットの段に分けて、段ごとのバイト列にする。
 // p はずらした後の列の位置。画像の列は p - shift。
 function packColumns(dots, w, h, opt) {
-  const bands = Math.ceil(h / 7);
+  const rows = opt.rows || 7;
+  const bands = Math.ceil(h / rows);
   const shift = opt.shift || 0;
   const result = [];
   for (let b = 0; b < bands; b++) {
@@ -119,9 +130,9 @@ function packColumns(dots, w, h, opt) {
       if (opt.gap && p % 6 === 5) continue;
       const x = p - shift;
       let v = 0;
-      for (let r = 0; r < 7; r++) {
-        const y = b * 7 + r;
-        if (x >= 0 && y < h && dots[y * w + x]) v |= 1 << (opt.top6 ? 6 - r : r);
+      for (let r = 0; r < rows; r++) {
+        const y = b * rows + r;
+        if (x >= 0 && y < h && dots[y * w + x]) v |= 1 << (opt.top6 ? rows - 1 - r : r);
       }
       row.push(v);
     }
@@ -148,12 +159,17 @@ function formatBands(bands, opt) {
   let ln = opt.line;
   bands.forEach((row, i) => {
     if (opt.sep && bands.length > 1) {
-      if (opt.fmt === "data") { lines.push(`${ln} REM ${i + 1}`); ln += opt.step; }
+      if (opt.fmt === "data" || opt.fmt === "gprint") { lines.push(`${ln} REM ${i + 1}`); ln += opt.step; }
       else lines.push(`; ${i + 1}段目`);
     }
     for (let k = 0; k < row.length; k += opt.per) {
       const chunk = row.slice(k, k + opt.per);
       if (opt.fmt === "hex") lines.push(chunk.map(hex2).join(""));
+      else if (opt.fmt === "gprint") {
+        const x = (opt.gx || 0) + k, y = (opt.gy || 0) + i * (opt.rows || 8) + (opt.rows || 8) - 1;
+        lines.push(`${ln} GCURSOR(${x},${y}):GPRINT "${chunk.map(hex2).join("")}"`);
+        ln += opt.step;
+      }
       else if (opt.fmt === "db") {
         lines.push(`\t${opt.dbop || "DB"}\t` + chunk.map(DB_HEX[opt.dbhex] || DB_HEX.amp).join(","));
       } else {
@@ -194,34 +210,39 @@ if (typeof document !== "undefined") {
     return dots;
   }
 
-  // 液晶の並びで描く。隙間の列は色を変え、捨てた列の点は薄く描く。
+  // 液晶の並びで描く。縦7ドットの液晶は隙間の列の色を変え、捨てた列の点は薄く描く。
   function drawPreview(bands, dots, opt) {
     const z = +$("zoom").value;
+    const rows = opt.rows, gapped = rows === 7;
+    const col = gapped ? lcdColumn : i => i;
     const n = bands.length ? bands[0].length : 0;
-    const width = n ? lcdColumn(n - 1) + 1 : 0;
+    const width = n ? col(n - 1) + 1 : 0;
     const cells = Math.ceil(width / 6);
     const cv = $("pv"), ctx = cv.getContext("2d");
-    const bandH = 7 * z + 2;
-    cv.width = Math.max(1, cells * 6 * z);
-    cv.height = Math.max(1, bands.length * bandH - 2);
+    const sepH = gapped ? 2 : 0;
+    const bandH = rows * z + sepH;
+    cv.width = Math.max(1, (gapped ? cells * 6 : width) * z);
+    cv.height = Math.max(1, bands.length * bandH - sepH);
     ctx.fillStyle = "#b9c4a6";
     ctx.fillRect(0, 0, cv.width, cv.height);
-    ctx.fillStyle = "#a3ae8f";
-    for (let c = 0; c < cells; c++) ctx.fillRect((c * 6 + 5) * z, 0, z, cv.height);
-    ctx.fillStyle = "#7d8a6a";
-    for (let b = 1; b < bands.length; b++) ctx.fillRect(0, b * bandH - 2, cv.width, 2);
+    if (gapped) {
+      ctx.fillStyle = "#a3ae8f";
+      for (let c = 0; c < cells; c++) ctx.fillRect((c * 6 + 5) * z, 0, z, cv.height);
+      ctx.fillStyle = "#7d8a6a";
+      for (let b = 1; b < bands.length; b++) ctx.fillRect(0, b * bandH - 2, cv.width, 2);
+    }
 
     ctx.fillStyle = "#1d2a1d";
     bands.forEach((row, b) => {
       row.forEach((v, i) => {
-        const x = lcdColumn(i);
-        for (let r = 0; r < 7; r++) {
-          if (v & (1 << (opt.top6 ? 6 - r : r))) ctx.fillRect(x * z, b * bandH + r * z, z, z);
+        const x = col(i);
+        for (let r = 0; r < rows; r++) {
+          if (v & (1 << (opt.top6 ? rows - 1 - r : r))) ctx.fillRect(x * z, b * bandH + r * z, z, z);
         }
       });
     });
 
-    if (!opt.gap) return;
+    if (!gapped || !opt.gap) return;
     ctx.fillStyle = "rgba(29, 42, 29, 0.3)";
     let lost = 0;
     for (let p = 5; p < img.width + opt.shift; p += 6) {
@@ -239,8 +260,10 @@ if (typeof document !== "undefined") {
   function update() {
     $("thv").textContent = $("th").value;
     if (!img) return;
+    const gp8 = $("mode").value === "gp8";
     const opt = {
-      top6: $("bits").value === "top6", gap: $("gap").checked,
+      rows: gp8 ? 8 : 7, gx: Math.trunc(+$("gx").value || 0), gy: Math.trunc(+$("gy").value || 0),
+      top6: $("bits").value === "top6", gap: !gp8 && $("gap").checked,
       fmt: $("fmt").value, per: Math.max(1, +$("per").value || 16),
       line: +$("ln").value || 1000, step: Math.max(0, Math.trunc(+$("lstep").value || 0)),
       sep: $("sep").checked, dbop: $("dbop").value.trim(), dbhex: $("dbhex").value,
@@ -253,10 +276,16 @@ if (typeof document !== "undefined") {
       `${fileName}: 幅${img.width}×高さ${img.height}ドット → ${bands.length}段×${cols}列、${bands.length * cols}バイト`;
     $("out").value = formatBands(bands, opt);
     const lost = drawPreview(bands, dots, opt);
-    const chars = Math.ceil(cols / 5);
-    let note = `${chars}文字分(1文字5列)。`;
-    if (opt.gap) note += lost ? `隙間に当たって表示されない点が${lost}個あります(薄い点)。` : "隙間に当たる点はありません。";
-    else note += "隙間の列は捨てていないので、液晶では横に6/5倍に伸びて見えます。";
+    let note;
+    if (gp8) {
+      $("pvtitle").textContent = "液晶での見え方";
+      note = `${cols}列×${bands.length * 8}ドット。PC-1350/1360の液晶は150×32、PC-E500は240×32、PC-G850は144×48ドットです。`;
+    } else {
+      $("pvtitle").textContent = "液晶での見え方(5列ごとに隙間の列、段の境目に横線)";
+      note = `${Math.ceil(cols / 5)}文字分(1文字5列)。`;
+      if (opt.gap) note += lost ? `隙間に当たって表示されない点が${lost}個あります(薄い点)。` : "隙間に当たる点はありません。";
+      else note += "隙間の列は捨てていないので、液晶では横に6/5倍に伸びて見えます。";
+    }
     $("pvnote").textContent = note;
   }
 
@@ -279,7 +308,23 @@ if (typeof document !== "undefined") {
     e.preventDefault(); drop.classList.remove("over");
     load(e.dataTransfer.files[0]);
   });
-  ["th", "inv", "bits", "gap", "shift", "fmt", "per", "ln", "lstep", "sep", "dbop", "dbhex", "zoom"].forEach(id =>
+  // GPRINT文は縦8ドットの液晶のもの。縦8ドットの液晶には隙間がないので、隙間の設定は外しておき、戻すときに元に戻す。
+  let gapChecked = $("gap").checked;
+  function setMode(gp8) {
+    if (gp8 === ($("gap").disabled)) return;
+    if (gp8) { gapChecked = $("gap").checked; $("gap").checked = false; }
+    else $("gap").checked = gapChecked;
+    $("gap").disabled = gp8;
+    $("mode").value = gp8 ? "gp8" : "lcd7";
+  }
+  $("mode").addEventListener("input", () => {
+    const gp8 = $("mode").value === "gp8";
+    setMode(gp8);
+    if (!gp8 && $("fmt").value === "gprint") $("fmt").value = "amp";
+  });
+  $("fmt").addEventListener("input", () => { if ($("fmt").value === "gprint") setMode(true); });
+
+  ["mode", "gx", "gy", "th", "inv", "bits", "gap", "shift", "fmt", "per", "ln", "lstep", "sep", "dbop", "dbhex", "zoom"].forEach(id =>
     $(id).addEventListener("input", update));
 
   $("copy").addEventListener("click", async () => {
