@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BMP→縦7ドット変換(PC-1245/51/6x)</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --fg: #222; --sub: #666; --line: #ccc;
+    --panel: #fff; --dot: #1d2a1d; --lcd: #b9c4a6; --off: #aab597;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+    font-family: system-ui, "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif;
+    font-size: 14px; line-height: 1.6;
+  }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.lead { margin: 0 0 12px; color: var(--sub); }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+    padding: 12px; margin-bottom: 12px;
+  }
+  #drop {
+    border: 2px dashed var(--line); border-radius: 6px; padding: 18px;
+    text-align: center; color: var(--sub); cursor: pointer;
+  }
+  #drop.over { background: #eef3e6; }
+  .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
+  .opts label { display: flex; align-items: center; gap: 6px; }
+  .opts input[type=number] { width: 72px; }
+  .info { color: var(--sub); margin-top: 6px; }
+  #preview-wrap { overflow: auto; background: var(--lcd); padding: 8px; border-radius: 4px; }
+  canvas { image-rendering: pixelated; display: block; }
+  textarea {
+    width: 100%; height: 260px; font-family: Consolas, "Courier New", monospace;
+    font-size: 13px; padding: 8px; border: 1px solid var(--line); border-radius: 4px;
+  }
+  .buttons { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  button { padding: 6px 14px; font-size: 14px; cursor: pointer; }
+  .note { color: var(--sub); font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>BMP→縦7ドット変換(PC-1245/51/6x)</h1>
+<p class="lead">画像を縦7ドットずつの段に分け、1列を1バイト(&amp;00〜&amp;7F)にします。ファイルはこのパソコンの中で読むだけで、どこにも送りません。</p>
+
+<div class="panel">
+  <div id="drop">ここに画像ファイル(BMP・PNG・GIF・JPEG)をドロップ、またはクリックして選ぶ</div>
+  <input type="file" id="file" accept="image/*,.bmp" hidden>
+  <div class="info" id="info">画像はまだ読んでいません。</div>
+</div>
+
+<div class="panel">
+  <div class="opts">
+    <label>しきい値 <input type="range" id="th" min="1" max="255" value="128"> <span id="thv">128</span></label>
+    <label><input type="checkbox" id="inv"> 白黒を反転する(白い所を点にする)</label>
+    <label>ビットの順
+      <select id="bits">
+        <option value="top0">bit0が上、bit6が下</option>
+        <option value="top6">bit6が上、bit0が下</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="gap"> 文字の間の隙間に当たる列を捨てる(6列ごとに1列)</label>
+    <label>Xのずらし(右へ) <input type="number" id="shift" min="-999" max="999" value="0"> ドット</label>
+    <label>出力の形式
+      <select id="fmt">
+        <option value="amp">&amp;XX,&amp;XX,…</option>
+        <option value="data">BASICのDATA文</option>
+        <option value="db">アセンブラのDB文</option>
+        <option value="hex">16進表記を続けた文字列</option>
+      </select>
+    </label>
+    <label>1行のバイト数 <input type="number" id="per" min="1" max="64" value="16"></label>
+    <label>DATA文の行番号 <input type="number" id="ln" min="1" max="65279" value="1000"> 増分 <input type="number" id="lstep" min="0" max="1000" value="10"></label>
+    <label>DB文の命令 <input type="text" id="dbop" value="DB" size="6"> 16進表記
+      <select id="dbhex">
+        <option value="amp">&amp;7F</option>
+        <option value="h">7FH</option>
+        <option value="c">0x7F</option>
+        <option value="dollar">$7F</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="sep"> 段ごとに区切りの行を入れる</label>
+  </div>
+  <p class="note">段は上から順に、各段は左の列から順に並べます。高さが7の倍数でないときは、下を空白で埋めます。
+  透明な画素は点にしません。Xのずらしを正にすると左に空白の列を足し、負にすると画像の左端を削ります。
+  隙間の列を捨てるときは、ずらした後の位置で6列ごとの6列目を捨てます。</p>
+</div>
+
+<div class="panel">
+  <div>液晶での見え方(5列ごとに隙間の列、段の境目に横線)</div>
+  <div id="preview-wrap"><canvas id="pv" width="1" height="1"></canvas></div>
+  <p class="note" id="pvnote"></p>
+  <label class="note">拡大 <input type="range" id="zoom" min="1" max="12" value="4"></label>
+</div>
+
+<div class="panel">
+  <textarea id="out" readonly placeholder="ここに変換結果が出ます"></textarea>
+  <div class="buttons">
+    <button id="copy">コピー</button>
+    <button id="save">テキストファイルに保存</button>
+    <span class="note" id="msg"></span>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+// 画素の配列(幅×高さ、1なら点)を縦7ドットの段に分けて、段ごとのバイト列にする。
+// p はずらした後の列の位置。画像の列は p - shift。
+function packColumns(dots, w, h, opt) {
+  const bands = Math.ceil(h / 7);
+  const shift = opt.shift || 0;
+  const result = [];
+  for (let b = 0; b < bands; b++) {
+    const row = [];
+    for (let p = 0; p < w + shift; p++) {
+      if (opt.gap && p % 6 === 5) continue;
+      const x = p - shift;
+      let v = 0;
+      for (let r = 0; r < 7; r++) {
+        const y = b * 7 + r;
+        if (x >= 0 && y < h && dots[y * w + x]) v |= 1 << (opt.top6 ? 6 - r : r);
+      }
+      row.push(v);
+    }
+    result.push(row);
+  }
+  return result;
+}
+
+// 出力のi番目のバイトが表示される液晶の列。液晶は5列の後に隙間が1列ある。
+function lcdColumn(i) { return Math.floor(i / 5) * 6 + i % 5; }
+
+function hex2(v) { return v.toString(16).toUpperCase().padStart(2, "0"); }
+
+// H付きの形は、英字で始まると名前と読まれるので頭に0を付ける。
+const DB_HEX = {
+  amp: v => "&" + hex2(v),
+  h: v => (/^[A-F]/.test(hex2(v)) ? "0" : "") + hex2(v) + "H",
+  c: v => "0x" + hex2(v),
+  dollar: v => "$" + hex2(v),
+};
+
+function formatBands(bands, opt) {
+  const lines = [];
+  let ln = opt.line;
+  bands.forEach((row, i) => {
+    if (opt.sep && bands.length > 1) {
+      if (opt.fmt === "data") { lines.push(`${ln} REM ${i + 1}`); ln += opt.step; }
+      else lines.push(`; ${i + 1}段目`);
+    }
+    for (let k = 0; k < row.length; k += opt.per) {
+      const chunk = row.slice(k, k + opt.per);
+      if (opt.fmt === "hex") lines.push(chunk.map(hex2).join(""));
+      else if (opt.fmt === "db") {
+        lines.push(`\t${opt.dbop || "DB"}\t` + chunk.map(DB_HEX[opt.dbhex] || DB_HEX.amp).join(","));
+      } else {
+        const s = chunk.map(v => "&" + hex2(v)).join(",");
+        if (opt.fmt === "data") { lines.push(`${ln} DATA ${s}`); ln += opt.step; }
+        else lines.push(s + ",");
+      }
+    }
+  });
+  if (opt.fmt === "amp" && lines.length) {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].startsWith(";")) { lines[i] = lines[i].replace(/,$/, ""); break; }
+    }
+  }
+  return lines.join("\r\n");
+}
+
+if (typeof module !== "undefined") module.exports = { packColumns, formatBands, lcdColumn };
+
+if (typeof document !== "undefined") {
+  const $ = id => document.getElementById(id);
+  let img = null, fileName = "image";
+
+  function readDots() {
+    const c = document.createElement("canvas");
+    c.width = img.width; c.height = img.height;
+    const ctx = c.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, img.width, img.height).data;
+    const th = +$("th").value, inv = $("inv").checked;
+    const dots = new Uint8Array(img.width * img.height);
+    for (let i = 0; i < dots.length; i++) {
+      const p = i * 4;
+      if (d[p + 3] < 128) continue;
+      const lum = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+      dots[i] = (lum < th) !== inv ? 1 : 0;
+    }
+    return dots;
+  }
+
+  // 液晶の並びで描く。隙間の列は色を変え、捨てた列の点は薄く描く。
+  function drawPreview(bands, dots, opt) {
+    const z = +$("zoom").value;
+    const n = bands.length ? bands[0].length : 0;
+    const width = n ? lcdColumn(n - 1) + 1 : 0;
+    const cells = Math.ceil(width / 6);
+    const cv = $("pv"), ctx = cv.getContext("2d");
+    const bandH = 7 * z + 2;
+    cv.width = Math.max(1, cells * 6 * z);
+    cv.height = Math.max(1, bands.length * bandH - 2);
+    ctx.fillStyle = "#b9c4a6";
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = "#a3ae8f";
+    for (let c = 0; c < cells; c++) ctx.fillRect((c * 6 + 5) * z, 0, z, cv.height);
+    ctx.fillStyle = "#7d8a6a";
+    for (let b = 1; b < bands.length; b++) ctx.fillRect(0, b * bandH - 2, cv.width, 2);
+
+    ctx.fillStyle = "#1d2a1d";
+    bands.forEach((row, b) => {
+      row.forEach((v, i) => {
+        const x = lcdColumn(i);
+        for (let r = 0; r < 7; r++) {
+          if (v & (1 << (opt.top6 ? 6 - r : r))) ctx.fillRect(x * z, b * bandH + r * z, z, z);
+        }
+      });
+    });
+
+    if (!opt.gap) return;
+    ctx.fillStyle = "rgba(29, 42, 29, 0.3)";
+    let lost = 0;
+    for (let p = 5; p < img.width + opt.shift; p += 6) {
+      const x = p - opt.shift;
+      if (x < 0) continue;
+      for (let y = 0; y < img.height; y++) {
+        if (!dots[y * img.width + x]) continue;
+        lost++;
+        ctx.fillRect(p * z, Math.floor(y / 7) * bandH + (y % 7) * z, z, z);
+      }
+    }
+    return lost;
+  }
+
+  function update() {
+    $("thv").textContent = $("th").value;
+    if (!img) return;
+    const opt = {
+      top6: $("bits").value === "top6", gap: $("gap").checked,
+      fmt: $("fmt").value, per: Math.max(1, +$("per").value || 16),
+      line: +$("ln").value || 1000, step: Math.max(0, Math.trunc(+$("lstep").value || 0)),
+      sep: $("sep").checked, dbop: $("dbop").value.trim(), dbhex: $("dbhex").value,
+      shift: Math.trunc(+$("shift").value || 0),
+    };
+    const dots = readDots();
+    const bands = packColumns(dots, img.width, img.height, opt);
+    const cols = bands[0].length;
+    $("info").textContent =
+      `${fileName}: 幅${img.width}×高さ${img.height}ドット → ${bands.length}段×${cols}列、${bands.length * cols}バイト`;
+    $("out").value = formatBands(bands, opt);
+    const lost = drawPreview(bands, dots, opt);
+    const chars = Math.ceil(cols / 5);
+    let note = `${chars}文字分(1文字5列)。`;
+    if (opt.gap) note += lost ? `隙間に当たって表示されない点が${lost}個あります(薄い点)。` : "隙間に当たる点はありません。";
+    else note += "隙間の列は捨てていないので、液晶では横に6/5倍に伸びて見えます。";
+    $("pvnote").textContent = note;
+  }
+
+  function load(file) {
+    if (!file) return;
+    fileName = file.name;
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.onload = () => { img = im; URL.revokeObjectURL(url); update(); };
+    im.onerror = () => { $("info").textContent = `${file.name} は画像として読めませんでした。`; };
+    im.src = url;
+  }
+
+  const drop = $("drop");
+  drop.addEventListener("click", () => $("file").click());
+  $("file").addEventListener("change", e => load(e.target.files[0]));
+  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", e => {
+    e.preventDefault(); drop.classList.remove("over");
+    load(e.dataTransfer.files[0]);
+  });
+  ["th", "inv", "bits", "gap", "shift", "fmt", "per", "ln", "lstep", "sep", "dbop", "dbhex", "zoom"].forEach(id =>
+    $(id).addEventListener("input", update));
+
+  $("copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("out").value); $("msg").textContent = "コピーしました。"; }
+    catch { $("out").select(); document.execCommand("copy"); $("msg").textContent = "コピーしました。"; }
+  });
+  $("save").addEventListener("click", () => {
+    const blob = new Blob([$("out").value], { type: "text/plain" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = fileName.replace(/\.[^.]*$/, "") + ".txt";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+}
+</script>
+</body>
+</html>
