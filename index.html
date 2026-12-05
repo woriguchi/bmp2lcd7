@@ -3,86 +3,132 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BMP→ポケコンの液晶のデータ変換(縦7ドット・GPRINT)</title>
+<title>bmp2lcd7 ポケコンの液晶のデータ変換</title>
 <style>
   :root {
-    --bg: #f6f6f3; --fg: #222; --sub: #666; --line: #ccc;
-    --panel: #fff; --dot: #1d2a1d; --lcd: #b9c4a6; --off: #aab597;
+    --bg: #f4f4f1; --fg: #222; --sub: #666; --line: #d0d0cb; --panel: #fff;
+    --lcd: #b9c4a6; --lcd-out: #d5dbc9; --gapcol: #a7b293; --dot: #1d2a1d; --frame: #a33a2c;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
     font-family: system-ui, "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif;
-    font-size: 14px; line-height: 1.6;
+    font-size: 14px; line-height: 1.5;
   }
-  h1 { font-size: 18px; margin: 0 0 4px; }
-  p.lead { margin: 0 0 12px; color: var(--sub); }
-  .panel {
+  header { margin-bottom: 12px; }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 14px; margin: 0 0 6px; }
+  .lead { margin: 2px 0 0; color: var(--sub); font-size: 13px; }
+  .layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .side { position: sticky; top: 12px; }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .side { position: static; }
+  }
+  .box {
     background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
-    padding: 12px; margin-bottom: 12px;
+    padding: 10px 12px; margin-bottom: 12px;
   }
+  .row { display: flex; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+  .row input[type=number] { width: 64px; }
+  .row input[type=range] { flex: 1; min-width: 100px; }
+  select { max-width: 100%; }
+  #model { width: 100%; }
+  .hint { color: var(--sub); font-size: 12px; margin: 4px 0; }
+  .hidden { display: none !important; }
   #drop {
-    border: 2px dashed var(--line); border-radius: 6px; padding: 18px;
+    border: 2px dashed var(--line); border-radius: 6px; padding: 12px;
     text-align: center; color: var(--sub); cursor: pointer;
   }
-  #drop.over { background: #eef3e6; }
-  .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
-  .opts label { display: flex; align-items: center; gap: 6px; }
-  .opts input[type=number] { width: 72px; }
-  .opts .wide { grid-column: 1 / -1; }
-  .info { color: var(--sub); margin-top: 6px; }
-  #preview-wrap { overflow: auto; background: var(--lcd); padding: 8px; border-radius: 4px; }
+  #drop.over, body.over #drop { background: #eef3e6; border-color: #8a9a70; }
+  #info { margin-top: 6px; font-size: 13px; }
+  .head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+  .head h2 { margin: 0; }
+  .head .push { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  #preview-wrap { overflow: auto; background: var(--lcd-out); padding: 8px; border-radius: 4px; max-height: 70vh; }
+  #preview-empty { color: var(--sub); padding: 24px; text-align: center; }
   canvas { image-rendering: pixelated; display: block; }
   textarea {
-    width: 100%; height: 260px; font-family: Consolas, "Courier New", monospace;
-    font-size: 13px; padding: 8px; border: 1px solid var(--line); border-radius: 4px;
+    width: 100%; height: 280px; font-family: Consolas, "Courier New", monospace;
+    font-size: 13px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; resize: vertical;
   }
-  .buttons { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-  button { padding: 6px 14px; font-size: 14px; cursor: pointer; }
-  .note { color: var(--sub); font-size: 13px; }
+  button { padding: 4px 14px; font-size: 14px; cursor: pointer; }
+  #msg { color: var(--sub); font-size: 12px; }
 </style>
 </head>
 <body>
-<h1>BMP→ポケコンの液晶のデータ変換(縦7ドット・GPRINT)</h1>
-<p class="lead">画像を縦7ドットまたは縦8ドットずつの段に分け、1列を1バイトにします。ファイルはこのパソコンの中で読むだけで、どこにも送りません。</p>
+<header>
+  <h1>bmp2lcd7 ポケコンの液晶のデータ変換</h1>
+  <p class="lead">画像を縦7ドットまたは縦8ドットずつの段に分け、1列を1バイトにします。画像はブラウザの中で読むだけで、どこにも送りません。</p>
+</header>
 
-<div class="panel">
-  <div id="drop">ここに画像ファイル(BMP・PNG・GIF・JPEG)をドロップ、またはクリックして選ぶ</div>
-  <input type="file" id="file" accept="image/*,.bmp" hidden>
-  <div class="info" id="info">画像はまだ読んでいません。</div>
-</div>
+<div class="layout">
+<aside class="side">
+  <section class="box">
+    <h2>画像</h2>
+    <div id="drop" tabindex="0">画像をドロップ、またはクリックして選ぶ<br><small>BMP・PNG・GIF・JPEG</small></div>
+    <input type="file" id="file" accept="image/*,.bmp" hidden>
+    <div id="info" class="hint">画像はまだ読んでいません。</div>
+    <label class="row">しきい値 <input type="range" id="th" min="1" max="255" value="128"> <output id="thv">128</output></label>
+    <p class="hint hidden" id="thnote">白と黒の2色だけの画像なので、しきい値は使いません。</p>
+    <label class="row"><input type="checkbox" id="inv"> 白黒を反転する</label>
+  </section>
 
-<div class="panel">
-  <div class="opts">
-    <label class="wide">液晶
-      <select id="mode">
-        <option value="lcd7">縦7ドット、文字の間に隙間(PC-1245/51/6x)</option>
-        <option value="gp8">縦8ドット、隙間なし(GPRINT。PC-1350/1360・PC-E500・PC-G850など)</option>
-      </select>
-    </label>
-    <label>しきい値 <input type="range" id="th" min="1" max="255" value="128"> <span id="thv">128</span></label>
-    <label><input type="checkbox" id="inv"> 白黒を反転する(白い所を点にする)</label>
-    <label>ビットの順
+  <section class="box">
+    <h2>機種</h2>
+    <select id="model">
+      <optgroup label="縦7ドット、文字の間に隙間あり">
+        <option value="pc1245">PC-1245(16文字×1行)</option>
+        <option value="pc1251" selected>PC-1250・1251・1255(24文字×1行)</option>
+        <option value="pc126x">PC-1260・1261・1262(24文字×2行)</option>
+      </optgroup>
+      <optgroup label="縦8ドット、隙間なし(GPRINT)">
+        <option value="pc1350">PC-1350・1360(150×32ドット)</option>
+        <option value="pcg815">PC-G815(144×32ドット)</option>
+        <option value="pcg850">PC-G850系(144×48ドット)</option>
+        <option value="pce500">PC-E500系(240×32ドット)</option>
+      </optgroup>
+    </select>
+    <p class="hint" id="modelhint"></p>
+    <label class="row">1列のビット
       <select id="bits">
         <option value="top0">上の点がbit0</option>
-        <option value="top6">上の点が最上位のビット</option>
+        <option value="top6">下の点がbit0</option>
       </select>
     </label>
-    <label><input type="checkbox" id="gap"> 文字の間の隙間に当たる列を捨てる(6列ごとに1列)</label>
-    <label>Xのずらし(右へ) <input type="number" id="shift" min="-999" max="999" value="0"> ドット</label>
-    <label>出力の形式
+  </section>
+
+  <section class="box">
+    <h2>並べ方</h2>
+    <label class="row">右へずらす <input type="number" id="shift" min="-999" max="999" value="0"> ドット</label>
+    <p class="hint">負の値にすると、画像の左端を削ります。</p>
+    <div data-show="gapped">
+      <label class="row"><input type="checkbox" id="gap"> 文字の間の隙間に当たる列を捨てる</label>
+      <p class="hint">隙間は5列ごとに1列あり、点を出せません。捨てると、液晶で絵の縦横の比が保たれます。どの列が隙間に当たるかは、ずらした後の位置で決まります。</p>
+    </div>
+  </section>
+
+  <section class="box">
+    <h2>出力</h2>
+    <label class="row">形式
       <select id="fmt">
         <option value="amp">&amp;XX,&amp;XX,…</option>
         <option value="data">BASICのDATA文</option>
+        <option value="gprint">GPRINT文(縦8ドットの機種)</option>
         <option value="db">アセンブラのDB文</option>
         <option value="hex">16進表記を続けた文字列</option>
-        <option value="gprint">GPRINT文(GCURSOR付き)</option>
       </select>
     </label>
-    <label>1行のバイト数 <input type="number" id="per" min="1" max="64" value="16"></label>
-    <label>GCURSORの左上 x <input type="number" id="gx" min="-999" max="999" value="0"> y <input type="number" id="gy" min="-999" max="999" value="0"></label>
-    <label>DATA文・GPRINT文の行番号 <input type="number" id="ln" min="1" max="65279" value="1000"> 増分 <input type="number" id="lstep" min="0" max="1000" value="10"></label>
-    <label>DB文の命令 <input type="text" id="dbop" value="DB" size="6"> 16進表記
+    <label class="row">1行のバイト数 <input type="number" id="per" min="1" max="64" value="16"></label>
+    <label class="row" data-show="fmt:data,gprint">行番号 <input type="number" id="ln" min="1" max="65279" value="1000">
+      増分 <input type="number" id="lstep" min="0" max="1000" value="10"></label>
+    <div data-show="fmt:gprint">
+      <label class="row">GCURSORで置く左上 x <input type="number" id="gx" min="-999" max="999" value="0">
+        y <input type="number" id="gy" min="-999" max="999" value="0"></label>
+      <p class="hint">各行の頭で GCURSOR(x,y) を指定します。y は段のいちばん下の点の座標です。</p>
+    </div>
+    <label class="row" data-show="fmt:db">命令 <input type="text" id="dbop" value="DB" size="6">
+      16進表記
       <select id="dbhex">
         <option value="amp">&amp;7F</option>
         <option value="h">7FH</option>
@@ -90,28 +136,38 @@
         <option value="dollar">$7F</option>
       </select>
     </label>
-    <label><input type="checkbox" id="sep"> 段ごとに区切りの行を入れる</label>
-  </div>
-  <p class="note">段は上から順に、各段は左の列から順に並べます。高さが段の高さの倍数でないときは、下を空白で埋めます。
-  透明な画素は点にしません。Xのずらしを正にすると左に空白の列を足し、負にすると画像の左端を削ります。
-  隙間の列を捨てるときは、ずらした後の位置で6列ごとの6列目を捨てます。
-  GPRINT文は、段ごとに1行のバイト数ずつ区切り、各行の頭で GCURSOR(x,y) を指定します。y は段のいちばん下の点の座標です。</p>
-</div>
+    <label class="row"><input type="checkbox" id="sep"> 段ごとに区切りの行を入れる</label>
+  </section>
+</aside>
 
-<div class="panel">
-  <div id="pvtitle">液晶での見え方</div>
-  <div id="preview-wrap"><canvas id="pv" width="1" height="1"></canvas></div>
-  <p class="note" id="pvnote"></p>
-  <label class="note">拡大 <input type="range" id="zoom" min="1" max="12" value="4"></label>
-</div>
+<main>
+  <section class="box">
+    <div class="head">
+      <h2>液晶での見え方</h2>
+      <span class="push"><label>拡大
+        <select id="zoom">
+          <option value="0">自動</option>
+          <option value="1">1倍</option><option value="2">2倍</option><option value="3">3倍</option>
+          <option value="4">4倍</option><option value="6">6倍</option><option value="8">8倍</option>
+        </select></label></span>
+    </div>
+    <div id="preview-wrap">
+      <div id="preview-empty">画像を読むと、ここに液晶での見え方が出ます。</div>
+      <canvas id="pv" width="1" height="1" class="hidden"></canvas>
+    </div>
+    <p class="hint" id="pvnote"></p>
+  </section>
 
-<div class="panel">
-  <textarea id="out" readonly placeholder="ここに変換結果が出ます"></textarea>
-  <div class="buttons">
-    <button id="copy">コピー</button>
-    <button id="save">テキストファイルに保存</button>
-    <span class="note" id="msg"></span>
-  </div>
+  <section class="box">
+    <div class="head">
+      <h2>出力</h2>
+      <span class="hint" id="outinfo"></span>
+      <span class="push"><span id="msg"></span>
+        <button id="copy">コピー</button><button id="save">保存</button></span>
+    </div>
+    <textarea id="out" readonly placeholder="ここに変換結果が出ます"></textarea>
+  </section>
+</main>
 </div>
 
 <script>
@@ -187,151 +243,241 @@ function formatBands(bands, opt) {
   return lines.join("\r\n");
 }
 
-if (typeof module !== "undefined") module.exports = { packColumns, formatBands, lcdColumn };
+// 機種ごとの液晶。縦7ドットの機種は文字単位(1文字5列+隙間1列)、縦8ドットの機種はドット単位。
+const MODELS = {
+  pc1245: { rows: 7, chars: 16, lines: 1 },
+  pc1251: { rows: 7, chars: 24, lines: 1 },
+  pc126x: { rows: 7, chars: 24, lines: 2 },
+  pc1350: { rows: 8, w: 150, h: 32 },
+  pcg815: { rows: 8, w: 144, h: 32 },
+  pcg850: { rows: 8, w: 144, h: 48 },
+  pce500: { rows: 8, w: 240, h: 32 },
+};
+
+if (typeof module !== "undefined") module.exports = { packColumns, formatBands, lcdColumn, MODELS };
 
 if (typeof document !== "undefined") {
   const $ = id => document.getElementById(id);
-  let img = null, fileName = "image";
+  const SAVED = ["model", "th", "inv", "bits", "shift", "gap", "fmt", "per", "ln", "lstep",
+                 "gx", "gy", "dbop", "dbhex", "sep", "zoom"];
+  const STORE = "bmp2lcd7";
+  let img = null, fileName = "image", pixels = null;
 
-  function readDots() {
+  function saveSettings() {
+    const v = {};
+    for (const id of SAVED) v[id] = $(id).type === "checkbox" ? $(id).checked : $(id).value;
+    try { localStorage.setItem(STORE, JSON.stringify(v)); } catch { /* 保存できない環境では保存しない */ }
+  }
+  function loadSettings() {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(STORE)); } catch { v = null; }
+    if (!v) return;
+    for (const id of SAVED) {
+      if (!(id in v)) continue;
+      if ($(id).type === "checkbox") $(id).checked = !!v[id];
+      else if ($(id).tagName !== "SELECT" || [...$(id).options].some(o => o.value === v[id])) $(id).value = v[id];
+    }
+  }
+
+  // 画像の画素は読んだときに一度だけ取り出す。
+  function readPixels() {
     const c = document.createElement("canvas");
     c.width = img.width; c.height = img.height;
     const ctx = c.getContext("2d");
     ctx.drawImage(img, 0, 0);
     const d = ctx.getImageData(0, 0, img.width, img.height).data;
-    const th = +$("th").value, inv = $("inv").checked;
-    const dots = new Uint8Array(img.width * img.height);
-    for (let i = 0; i < dots.length; i++) {
+    const lum = new Float32Array(img.width * img.height);
+    let twoTone = true;
+    for (let i = 0; i < lum.length; i++) {
       const p = i * 4;
-      if (d[p + 3] < 128) continue;
-      const lum = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
-      dots[i] = (lum < th) !== inv ? 1 : 0;
+      lum[i] = d[p + 3] < 128 ? -1 : 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+      if (lum[i] >= 0 && lum[i] > 2 && lum[i] < 253) twoTone = false;
+    }
+    return { lum, twoTone };
+  }
+
+  function readDots() {
+    const th = +$("th").value, inv = $("inv").checked;
+    const dots = new Uint8Array(pixels.lum.length);
+    for (let i = 0; i < dots.length; i++) {
+      const l = pixels.lum[i];
+      if (l < 0) continue;
+      dots[i] = (l < th) !== inv ? 1 : 0;
     }
     return dots;
   }
 
-  // 液晶の並びで描く。縦7ドットの液晶は隙間の列の色を変え、捨てた列の点は薄く描く。
-  function drawPreview(bands, dots, opt) {
-    const z = +$("zoom").value;
-    const rows = opt.rows, gapped = rows === 7;
-    const col = gapped ? lcdColumn : i => i;
+  function show(el, on) { el.classList.toggle("hidden", !on); }
+
+  // 見え方を液晶の座標で描く。dx, dy は液晶の上での置き場所。
+  function drawPreview(bands, dots, opt, m, dx, dy) {
+    const rows = m.rows, gapped = rows === 7;
     const n = bands.length ? bands[0].length : 0;
-    const width = n ? col(n - 1) + 1 : 0;
-    const cells = Math.ceil(width / 6);
+    const col = gapped ? lcdColumn : i => i;
+    const sepH = gapped ? 1 : 0;
+    const dataW = n ? col(n - 1) + 1 : 0;
+    const screenW = gapped ? m.chars * 6 - 1 : m.w;
+    const screenBands = gapped ? m.lines : m.h / 8;
+    // 液晶の座標の範囲(画面と画像の両方を含む)
+    const x0 = Math.min(0, dx), y0 = Math.min(0, dy);
+    const x1 = Math.max(screenW, dx + dataW);
+    const y1 = gapped ? Math.max(screenBands, bands.length) * rows : Math.max(m.h, dy + bands.length * 8);
+    const cols = x1 - x0, height = y1 - y0;
+
+    const wrap = $("preview-wrap");
+    let z = +$("zoom").value;
+    if (!z) z = Math.max(1, Math.min(8, Math.floor((wrap.clientWidth - 16) / cols)));
+    const yOf = y => (y - y0) * z + Math.floor((y - y0) / rows) * sepH;
     const cv = $("pv"), ctx = cv.getContext("2d");
-    const sepH = gapped ? 2 : 0;
-    const bandH = rows * z + sepH;
-    cv.width = Math.max(1, (gapped ? cells * 6 : width) * z);
-    cv.height = Math.max(1, bands.length * bandH - sepH);
-    ctx.fillStyle = "#b9c4a6";
+    cv.width = Math.max(1, cols * z);
+    cv.height = Math.max(1, yOf(y1) - sepH);
+
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--lcd-out");
     ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--lcd");
+    const sx = (0 - x0) * z, sy = yOf(0);
+    const sw = screenW * z, sh = yOf(screenBands * rows) - sepH - sy;
+    ctx.fillRect(sx, sy, sw, sh);
     if (gapped) {
-      ctx.fillStyle = "#a3ae8f";
-      for (let c = 0; c < cells; c++) ctx.fillRect((c * 6 + 5) * z, 0, z, cv.height);
-      ctx.fillStyle = "#7d8a6a";
-      for (let b = 1; b < bands.length; b++) ctx.fillRect(0, b * bandH - 2, cv.width, 2);
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--gapcol");
+      for (let x = 5; x < x1; x += 6) ctx.fillRect((x - x0) * z, 0, z, cv.height);
     }
 
     ctx.fillStyle = "#1d2a1d";
     bands.forEach((row, b) => {
       row.forEach((v, i) => {
-        const x = col(i);
+        const x = dx + col(i);
         for (let r = 0; r < rows; r++) {
-          if (v & (1 << (opt.top6 ? rows - 1 - r : r))) ctx.fillRect(x * z, b * bandH + r * z, z, z);
+          if (v & (1 << (opt.top6 ? rows - 1 - r : r))) ctx.fillRect((x - x0) * z, yOf(dy + b * rows + r), z, z);
         }
       });
     });
 
-    if (!gapped || !opt.gap) return;
-    ctx.fillStyle = "rgba(29, 42, 29, 0.3)";
     let lost = 0;
-    for (let p = 5; p < img.width + opt.shift; p += 6) {
-      const x = p - opt.shift;
-      if (x < 0) continue;
-      for (let y = 0; y < img.height; y++) {
-        if (!dots[y * img.width + x]) continue;
-        lost++;
-        ctx.fillRect(p * z, Math.floor(y / 7) * bandH + (y % 7) * z, z, z);
+    if (gapped && opt.gap) {
+      ctx.fillStyle = "rgba(29, 42, 29, 0.3)";
+      for (let p = 5; p < img.width + opt.shift; p += 6) {
+        const x = p - opt.shift;
+        if (x < 0) continue;
+        for (let y = 0; y < img.height; y++) {
+          if (!dots[y * img.width + x]) continue;
+          lost++;
+          ctx.fillRect((p - x0) * z, yOf(y), z, z);
+        }
       }
     }
+
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--frame");
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
     return lost;
   }
 
+  function describe(m, opt, bands, dx, dy, lost) {
+    const n = bands[0].length, parts = [];
+    if (m.rows === 7) {
+      const limit = m.chars * 5;
+      parts.push(`横${n}バイト(${Math.ceil(n / 5)}文字分)、${bands.length}段。`);
+      if (n > limit) parts.push(`画面の幅(${limit}バイト)を${n - limit}バイト越えています。`);
+      if (bands.length > m.lines) parts.push(`縦は${Math.ceil(bands.length / m.lines)}画面分です。`);
+      if (opt.gap) parts.push(lost ? `隙間に当たって出せない点が${lost}個あります(薄い点)。` : "隙間に当たる点はありません。");
+      else parts.push("隙間の列を捨てていないので、液晶では横に6/5倍に伸びて見えます。");
+    } else {
+      parts.push(`${n}列×${bands.length * 8}ドット(${bands.length}段)。`);
+      if (dx < 0 || dx + n > m.w) parts.push(`画面の幅(${m.w}ドット)からはみ出しています。`);
+      if (dy < 0 || dy + bands.length * 8 > m.h) parts.push(`画面の高さ(${m.h}ドット)からはみ出しています。`);
+    }
+    parts.push("赤い枠は1画面の大きさです。");
+    return parts.join("");
+  }
+
   function update() {
+    const m = MODELS[$("model").value];
+    const gapped = m.rows === 7;
+    const msb = m.rows - 1;
+    $("bits").options[0].textContent = `上の点がbit0、下の点がbit${msb}`;
+    $("bits").options[1].textContent = `上の点がbit${msb}、下の点がbit0`;
+    $("fmt").querySelector('option[value="gprint"]').disabled = gapped;
+    if (gapped && $("fmt").value === "gprint") $("fmt").value = "amp";
+    $("modelhint").textContent = gapped
+      ? `1行は${m.chars}文字×5列=${m.chars * 5}バイト。値は&00〜&7Fです。`
+      : `液晶は${m.w}×${m.h}ドット。値は&00〜&FFで、GPRINTで縦8ドットずつ描けます。`;
+    const fmt = $("fmt").value;
+    document.querySelectorAll("[data-show]").forEach(el => {
+      const cond = el.dataset.show;
+      show(el, cond === "gapped" ? gapped : cond.slice(4).split(",").includes(fmt));
+    });
     $("thv").textContent = $("th").value;
+    saveSettings();
     if (!img) return;
-    const gp8 = $("mode").value === "gp8";
+
+    show($("thnote"), pixels.twoTone);
+    $("th").disabled = pixels.twoTone;
     const opt = {
-      rows: gp8 ? 8 : 7, gx: Math.trunc(+$("gx").value || 0), gy: Math.trunc(+$("gy").value || 0),
-      top6: $("bits").value === "top6", gap: !gp8 && $("gap").checked,
-      fmt: $("fmt").value, per: Math.max(1, +$("per").value || 16),
+      rows: m.rows, gx: Math.trunc(+$("gx").value || 0), gy: Math.trunc(+$("gy").value || 0),
+      top6: $("bits").value === "top6", gap: gapped && $("gap").checked,
+      fmt, per: Math.max(1, +$("per").value || 16),
       line: +$("ln").value || 1000, step: Math.max(0, Math.trunc(+$("lstep").value || 0)),
       sep: $("sep").checked, dbop: $("dbop").value.trim(), dbhex: $("dbhex").value,
       shift: Math.trunc(+$("shift").value || 0),
     };
     const dots = readDots();
     const bands = packColumns(dots, img.width, img.height, opt);
-    const cols = bands[0].length;
-    $("info").textContent =
-      `${fileName}: 幅${img.width}×高さ${img.height}ドット → ${bands.length}段×${cols}列、${bands.length * cols}バイト`;
-    $("out").value = formatBands(bands, opt);
-    const lost = drawPreview(bands, dots, opt);
-    let note;
-    if (gp8) {
-      $("pvtitle").textContent = "液晶での見え方";
-      note = `${cols}列×${bands.length * 8}ドット。PC-1350/1360の液晶は150×32、PC-E500は240×32、PC-G850は144×48ドットです。`;
-    } else {
-      $("pvtitle").textContent = "液晶での見え方(5列ごとに隙間の列、段の境目に横線)";
-      note = `${Math.ceil(cols / 5)}文字分(1文字5列)。`;
-      if (opt.gap) note += lost ? `隙間に当たって表示されない点が${lost}個あります(薄い点)。` : "隙間に当たる点はありません。";
-      else note += "隙間の列は捨てていないので、液晶では横に6/5倍に伸びて見えます。";
-    }
-    $("pvnote").textContent = note;
+    const n = bands[0].length;
+    const text = formatBands(bands, opt);
+    $("out").value = text;
+    $("outinfo").textContent = n ? `${bands.length * n}バイト、${text.split("\r\n").length}行` : "";
+
+    const dx = fmt === "gprint" ? opt.gx : 0;
+    const dy = fmt === "gprint" ? opt.gy : 0;
+    show($("preview-empty"), false);
+    show($("pv"), true);
+    const lost = drawPreview(bands, dots, opt, m, dx, dy);
+    $("pvnote").textContent = n ? describe(m, opt, bands, dx, dy, lost) : "出す列がありません(ずらしで画像が全部削られています)。";
   }
 
   function load(file) {
     if (!file) return;
-    fileName = file.name;
     const url = URL.createObjectURL(file);
     const im = new Image();
-    im.onload = () => { img = im; URL.revokeObjectURL(url); update(); };
+    im.onload = () => {
+      URL.revokeObjectURL(url);
+      img = im; fileName = file.name; pixels = readPixels();
+      $("info").textContent = `${file.name}: 幅${im.width}×高さ${im.height}ドット`;
+      update();
+    };
     im.onerror = () => { $("info").textContent = `${file.name} は画像として読めませんでした。`; };
     im.src = url;
   }
 
   const drop = $("drop");
   drop.addEventListener("click", () => $("file").click());
-  $("file").addEventListener("change", e => load(e.target.files[0]));
-  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
-  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-  drop.addEventListener("drop", e => {
-    e.preventDefault(); drop.classList.remove("over");
+  drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+  $("file").addEventListener("change", e => { load(e.target.files[0]); e.target.value = ""; });
+  // ページのどこにドロップしても読む
+  window.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("over"); });
+  window.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("over"); });
+  window.addEventListener("drop", e => {
+    e.preventDefault(); document.body.classList.remove("over");
     load(e.dataTransfer.files[0]);
   });
-  // GPRINT文は縦8ドットの液晶のもの。縦8ドットの液晶には隙間がないので、隙間の設定は外しておき、戻すときに元に戻す。
-  let gapChecked = $("gap").checked;
-  function setMode(gp8) {
-    if (gp8 === ($("gap").disabled)) return;
-    if (gp8) { gapChecked = $("gap").checked; $("gap").checked = false; }
-    else $("gap").checked = gapChecked;
-    $("gap").disabled = gp8;
-    $("mode").value = gp8 ? "gp8" : "lcd7";
+  SAVED.forEach(id => $(id).addEventListener("input", update));
+  window.addEventListener("resize", () => { if (img && $("zoom").value === "0") update(); });
+
+  let msgTimer = 0;
+  function flash(s) {
+    $("msg").textContent = s;
+    clearTimeout(msgTimer);
+    msgTimer = setTimeout(() => { $("msg").textContent = ""; }, 2000);
   }
-  $("mode").addEventListener("input", () => {
-    const gp8 = $("mode").value === "gp8";
-    setMode(gp8);
-    if (!gp8 && $("fmt").value === "gprint") $("fmt").value = "amp";
-  });
-  $("fmt").addEventListener("input", () => { if ($("fmt").value === "gprint") setMode(true); });
-
-  ["mode", "gx", "gy", "th", "inv", "bits", "gap", "shift", "fmt", "per", "ln", "lstep", "sep", "dbop", "dbhex", "zoom"].forEach(id =>
-    $(id).addEventListener("input", update));
-
   $("copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText($("out").value); $("msg").textContent = "コピーしました。"; }
-    catch { $("out").select(); document.execCommand("copy"); $("msg").textContent = "コピーしました。"; }
+    if (!$("out").value) return;
+    try { await navigator.clipboard.writeText($("out").value); }
+    catch { $("out").select(); document.execCommand("copy"); }
+    flash("コピーしました");
   });
   $("save").addEventListener("click", () => {
+    if (!$("out").value) return;
     const blob = new Blob([$("out").value], { type: "text/plain" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -339,6 +485,9 @@ if (typeof document !== "undefined") {
     a.click();
     URL.revokeObjectURL(a.href);
   });
+
+  loadSettings();
+  update();
 }
 </script>
 </body>
